@@ -11,6 +11,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:goal_master_admin/features/support/support_chat_view.dart';
 import 'package:goal_master_admin/features/support/support_repo.dart';
 import 'package:goal_master_admin/features/support/support_reply_banner.dart';
+import 'package:goal_master_admin/features/voice/incoming_voice_call_screen.dart';
+import 'package:goal_master_admin/features/voice/voice_api.dart';
 import 'package:goal_master_admin/core/app_update/app_update_gate.dart';
 import 'package:goal_master_admin/core/databases/api/end_points.dart';
 import 'package:goal_master_admin/core/components/keys_values.dart';
@@ -84,6 +86,18 @@ Future<void> main() async {
     // طباعة البيانات المحفوظة للتحقق (مفيد للاختبار)
     AppStartCubit.debugPrintSavedData();
 
+    // «كابتن أيوب يتصل»: venue-approval rings arrive as `type: voice_call`
+    // pushes; the ring screen opens on top of whatever is showing.
+    VoiceRinger.configure(
+      navigatorKey: parentKey,
+      backend: () => VoiceApi(),
+      ready: _pastStartScreens,
+    );
+    FirebaseMessaging.onMessage.listen((message) {
+      VoiceRinger.handlePush(message.data);
+    });
+    WidgetsBinding.instance.addObserver(_VoiceResumeWatcher());
+
     // App opened by tapping a notification while backgrounded (not terminated).
     FirebaseMessaging.onMessageOpenedApp
         .listen(NotificationNavigationService.handleMessageTap);
@@ -111,9 +125,35 @@ Future<void> main() async {
 
     // App launched fresh by tapping a notification (was fully terminated).
     NotificationNavigationService.handleInitialMessage();
+
+    // A ring whose push was lost (or arrived while the app was closed).
+    _checkIncomingVoiceCall();
   }, (e, s) {
     print("🔥 Zone error: $e\n$s");
   });
+}
+
+/// Past the splash / onboarding / login: a ring pushed there would be swept away by their redirects.
+bool _pastStartScreens() {
+  if (SharedPreferenceUtil.getString(PrefKey.login) != 'true' || !AppRouter.hasRouter) return false;
+  final path = AppRouter.router.routerDelegate.currentConfiguration.uri.path;
+  return path.isNotEmpty &&
+      path != RoutesKeys.kSplashView &&
+      path != RoutesKeys.kOnboarding &&
+      path != RoutesKeys.kLogin;
+}
+
+void _checkIncomingVoiceCall() {
+  if (SharedPreferenceUtil.getString(PrefKey.login) != 'true') return;
+  VoiceRinger.checkIncoming();
+}
+
+/// On every return to the app: is Captain Ayoub ringing? (`GET voice/calls/incoming`, at most every 30 s.)
+class _VoiceResumeWatcher with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkIncomingVoiceCall();
+  }
 }
 
 // Future<void> main() async {

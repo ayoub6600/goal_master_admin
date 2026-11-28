@@ -20,6 +20,7 @@ import 'package:goal_master_admin/features/home/presentation/view/widgets/manage
 import 'package:goal_master_admin/features/home/presentation/view/widgets/top_service_section.dart';
 import 'package:goal_master_admin/features/notification/manager/notification_cubit/notification_cubit.dart';
 import 'package:goal_master_admin/features/profail/presentation/manager/profile_cubit/profile_cubit.dart';
+import 'package:goal_master_admin/features/voice/manager_voice_card.dart';
 import 'package:shimmer_animation/shimmer_animation.dart';
 import 'package:hexcolor/hexcolor.dart';
 import 'package:goal_master_admin/core/components/skeletons.dart';
@@ -278,6 +279,8 @@ class HomeViewBody extends StatelessWidget {
                     );
                   },
                 ),
+                // «كابتن أيوب — مساعدك الصوتي» (hidden while it is off for this manager).
+                const ManagerVoiceCard(),
               ]),
             ),
           ),

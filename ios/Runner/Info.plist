@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Goal Master uses the microphone only to record voice messages you choose to send to Goal Master customer service.</string>
+	<string>Goal Master uses the microphone for voice calls with Captain Ayoub (كابتن أيوب), your voice assistant, and for voice messages you choose to send to customer service. Audio is used only while you are on a call or recording.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -75,6 +75,7 @@
 	<string>GoalMaster Admin needs access to your photo library so stadium managers can attach photos to stadium and booking records.</string>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>remote-notification</string>
 	</array>
 </dict>
