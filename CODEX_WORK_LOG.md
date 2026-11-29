@@ -237,3 +237,7 @@ pending a successful build.
 
 - «خدمات المحفظة» adds «تحويل مصرفي (LYPay)»: the same transfer → receipt → review flow as the customer app (`lib/features/lypay/`), against `manager/wallet/lypay`, crediting the manager wallet. The wallet reloads when the sheet closes.
 - Version 1.7.2+13.
+
+## 2026-11-29 — Captain Ayoub round 3: call bubble, open_screen, schedule cards, cancel fix
+
+Full entry: `goal_master/CODEX_WORK_LOG.md` (same date). Here: `VoiceBubbleHost` in `MaterialApp.router(builder:)` keeps the minimized call over every route; `open_screen` → `lib/features/voice/manager_screens.dart`; Round 3 cards; caption cleaning; «الغاء الحجز» → «تأكيد» now shows loading in the sheet, closes it and shows the server's message. Version 1.8.2+17. Not committed.

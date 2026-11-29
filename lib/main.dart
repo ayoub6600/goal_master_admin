@@ -12,7 +12,9 @@ import 'package:goal_master_admin/features/support/support_chat_view.dart';
 import 'package:goal_master_admin/features/support/support_repo.dart';
 import 'package:goal_master_admin/features/support/support_reply_banner.dart';
 import 'package:goal_master_admin/features/voice/incoming_voice_call_screen.dart';
+import 'package:goal_master_admin/features/voice/manager_screens.dart';
 import 'package:goal_master_admin/features/voice/voice_api.dart';
+import 'package:goal_master_admin/features/voice/voice_call_bubble.dart';
 import 'package:goal_master_admin/core/app_update/app_update_gate.dart';
 import 'package:goal_master_admin/core/databases/api/end_points.dart';
 import 'package:goal_master_admin/core/components/keys_values.dart';
@@ -389,6 +391,20 @@ class MyApp extends StatelessWidget {
                             // The SAME router on every rebuild: a new one would restart
                             // at the launch-time route (login) on rotation.
                             routerConfig: AppRouter.routerFor(initialRoute),
+                            // «كابتن أيوب» as a floating bubble over EVERY route while the
+                            // call is minimized; `open_screen` from the call lands here.
+                            builder: (context, child) => VoiceBubbleHost(
+                              navigatorKey: parentKey,
+                              onOpenScreen: (action) {
+                                if (!AppRouter.hasRouter) return;
+                                openManagerScreen(
+                                  action,
+                                  router: AppRouter.router,
+                                  layout: context.read<LayoutCubit>(),
+                                );
+                              },
+                              child: child ?? const SizedBox.shrink(),
+                            ),
                           ),
                         ),
                       );

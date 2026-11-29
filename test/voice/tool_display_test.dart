@@ -52,7 +52,7 @@ void main() {
       expect(ToolDisplay.parse(null), isNull);
     });
 
-    test('manager preview: details, «في انتظار التأكيد», partial payment', () {
+    test('manager preview: details, «في انتظار تأكيدك», partial payment', () {
       final b = ToolDisplay.parse({
         'type': 'booking',
         'status': 'preview',
@@ -68,7 +68,7 @@ void main() {
         'paid_amount': 50,
       }) as BookingDisplay;
       expect(b.isPreview, isTrue);
-      expect(b.statusLabel, 'في انتظار التأكيد');
+      expect(b.statusLabel, 'في انتظار تأكيدك');
       expect(b.paymentLabel, 'مدفوع 50 د.ل');
       expect(b.customer, 'أحمد');
     });

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:goal_master_admin/features/voice/live_protocol.dart';
+import 'package:goal_master_admin/features/voice/voice_call_bubble.dart';
 import 'package:goal_master_admin/features/voice/voice_call_cards.dart';
 import 'package:goal_master_admin/features/voice/voice_call_controller.dart';
 import 'package:goal_master_admin/features/voice/voice_models.dart';
@@ -24,14 +25,17 @@ class VoiceScreenVisibility {
   static final ValueNotifier<int> open = ValueNotifier(0);
 }
 
-/// Pushes the call screen for [call] (the call itself is already running in [VoiceCallController.active]).
+/// Pushes the call screen for [call] (the call itself is already running in [VoiceCallController.active], so
+/// leaving the screen never ends it: the call shrinks to [VoiceBubbleHost]'s bubble).
 Future<void> openVoiceCallScreen(NavigatorState navigator, VoiceCallController call, {bool replace = false}) {
   final route = MaterialPageRoute<void>(
     fullscreenDialog: true,
     settings: const RouteSettings(name: VoiceCallScreen.routeName),
     builder: (_) => VoiceCallScreen(call: call),
   );
-  return replace ? navigator.pushReplacement(route) : navigator.push(route);
+  VoiceCallUi.attach(route);
+  final shown = replace ? navigator.pushReplacement(route) : navigator.push(route);
+  return shown.whenComplete(() => VoiceCallUi.detach(route));
 }
 
 /// «كابتن أيوب على الخط»: avatar ring that follows his voice, timer, cost line, live captions, the tools' cards, the
@@ -51,6 +55,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
   VoiceCallController get c => widget.call;
   bool _popped = false;
   bool _closeScheduled = false;
+  double _pull = 0; // the swipe down that shrinks the call
 
   @override
   void initState() {
@@ -80,6 +85,12 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     c.removeListener(_onChange);
     VoiceScreenVisibility.open.value--;
     super.dispose();
+  }
+
+  /// «تصغير» / a swipe down / back: the call goes on in the bubble over the app.
+  void _minimize() {
+    if (_popped || !mounted) return;
+    if (!VoiceCallUi.minimize()) Navigator.of(context).maybePop();
   }
 
   static String fmt(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
@@ -124,6 +135,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
 
   @override
   Widget build(BuildContext context) {
+    VoiceCallUi.markSeen(c);
     final hint = _hint();
     final calm = MediaQuery.of(context).disableAnimations;
     final cards = c.displays.isNotEmpty;
@@ -255,18 +267,60 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
             ...controls,
           ]);
 
-    return PopScope(
-      // While the line is open, back does nothing: the call ends only with the red button (or from Captain Ayoub).
-      canPop: !c.isOn,
-      child: Directionality(
-        textDirection: TextDirection.rtl,
-        child: Scaffold(
-          backgroundColor: VoiceCallColors.bottom,
-          body: Stack(children: [
-            const Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _StadiumBackdrop())))),
-            SafeArea(child: body),
-          ]),
-        ),
+    // Back (or the swipe) while the line is open shrinks the call to its bubble; it ends only with the red button.
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: VoiceCallColors.bottom,
+        body: Stack(children: [
+          const Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _StadiumBackdrop())))),
+          SafeArea(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragStart: c.isOn ? (_) => _pull = 0 : null,
+              onVerticalDragUpdate: c.isOn ? (d) => _pull += d.delta.dy : null,
+              onVerticalDragEnd: c.isOn
+                  ? (d) {
+                      if (_pull > 90 || (d.primaryVelocity ?? 0) > 700) _minimize();
+                      _pull = 0;
+                    }
+                  : null,
+              child: body,
+            ),
+          ),
+          if (c.isOn)
+            SafeArea(
+              child: Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Semantics(
+                    button: true,
+                    label: 'تصغير المكالمة',
+                    child: Material(
+                      color: Colors.white.withValues(alpha: .12),
+                      shape: const StadiumBorder(),
+                      child: InkWell(
+                        key: const ValueKey('voice-minimize'),
+                        customBorder: const StadiumBorder(),
+                        onTap: _minimize,
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: ExcludeSemantics(
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 22),
+                              SizedBox(width: 2),
+                              Text('تصغير', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
       ),
     );
   }

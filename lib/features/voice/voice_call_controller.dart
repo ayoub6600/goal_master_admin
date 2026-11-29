@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:goal_master_admin/features/voice/call_audio.dart';
 import 'package:goal_master_admin/features/voice/call_quality.dart';
+import 'package:goal_master_admin/features/voice/caption_sanitizer.dart';
 import 'package:goal_master_admin/features/voice/live_protocol.dart';
 import 'package:goal_master_admin/features/voice/mic_boost.dart';
 import 'package:goal_master_admin/features/voice/tool_display.dart';
@@ -130,6 +131,9 @@ class VoiceCallController extends ChangeNotifier {
   /// What the tools showed (API.md «Round 2» `display`), newest first.
   List<ToolDisplay> displays = const [];
 
+  /// The screens the tools asked the app to open (API.md «Round 3» `action: open_screen`).
+  Stream<VoiceScreenAction> get actions => _actions.stream;
+
   /// The player's voice as it goes to Captain Ayoub, 0..1 (0 when muted, gated as echo, or not sent): the call
   /// screen's mic meter, so he sees he is heard. Updated per mic frame, without rebuilding the whole screen.
   final ValueNotifier<double> micLevel = ValueNotifier(0);
@@ -187,6 +191,8 @@ class VoiceCallController extends ChangeNotifier {
   bool _streamEnded = false;
   final Set<String> _cancelledTools = {};
   final Set<Map<String, dynamic>> _shownResults = Set.identity();
+  final Set<Map<String, dynamic>> _actedResults = Set.identity();
+  final _actions = StreamController<VoiceScreenAction>.broadcast();
   final List<(String, Map<String, dynamic>)> _lostToolResults = [];
   final List<Map<String, dynamic>> _usage = [];
   bool _agentTurnOpen = false;
@@ -802,6 +808,12 @@ class VoiceCallController extends ChangeNotifier {
   }
 
   void _caption(String role, String text) {
+    // The player's words as Gemini heard them: Persian letters folded, other scripts «…» (API.md «Round 3»).
+    if (role == 'user') {
+      final last = _log.lines.isNotEmpty && _log.lines.last.role == 'user' ? _log.lines.last.text : '';
+      text = sanitizeCaptionAfter(last, text);
+      if (text.isEmpty) return;
+    }
     _log.add(role, text);
     captions = List.of(_log.lines.length > 6 ? _log.lines.sublist(_log.lines.length - 6) : _log.lines);
   }
@@ -836,6 +848,9 @@ class VoiceCallController extends ChangeNotifier {
         d.id = ++_displaySeq;
         displays = addDisplay(displays, d);
       }
+      // «افتحلي صفحة…»: the app shrinks the call to its bubble and opens the screen (once per result).
+      final action = VoiceScreenAction.parse(r['action']);
+      if (action != null && _actedResults.add(r) && !_actions.isClosed) _actions.add(action);
       _log.addTool(calls[i].name, calls[i].args, r['ok'] != false);
       if (r['hangup'] == true) {
         _endAskedAt = _now();
@@ -857,6 +872,14 @@ class VoiceCallController extends ChangeNotifier {
   }
 
   int _displaySeq = 0;
+
+  /// Tests: change the call's public state and tell the listeners.
+  @visibleForTesting
+  void debugUpdate(VoidCallback change) => _set(change);
+
+  /// Tests: as if a tool had answered `action: open_screen`.
+  @visibleForTesting
+  void debugEmitAction(VoiceScreenAction a) => _actions.add(a);
 
   /// The player closed a card.
   void dismissDisplay(ToolDisplay d) => _set(() => displays = displays.where((x) => !identical(x, d)).toList());
@@ -935,6 +958,7 @@ class VoiceCallController extends ChangeNotifier {
       phase = error != null && startedAt == null ? VoiceCallPhase.failed : VoiceCallPhase.ended;
     });
     if (identical(active.value, this)) active.value = null;
+    unawaited(_actions.close());
     _pausedSince = null;
     final id = _sessionId;
     if (id != null) {
