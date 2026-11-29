@@ -53,7 +53,9 @@ final class CallAudio: NSObject, FlutterStreamHandler {
   private var ringer: AVAudioPlayerNode?
   private var ringBuffer: AVAudioPCMBuffer?
   private var converter: AVAudioConverter?
-  private var speaker = true
+  /// Round 2: a call starts on the EARPIECE, like a phone call (on the loudspeaker the mic heard Captain Ayoub's own
+  /// voice); the screen turns off at the ear (proximity monitoring), the loudspeaker is one tap away.
+  private var speaker = false
   private var observers: [NSObjectProtocol] = []
   private let micFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
   private let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24000, channels: 1, interleaved: false)!
@@ -80,7 +82,7 @@ final class CallAudio: NSObject, FlutterStreamHandler {
     switch call.method {
     case "start":
       do {
-        try start(speaker: args["speaker"] as? Bool ?? true)
+        try start(speaker: args["speaker"] as? Bool ?? false)
         result(nil)
       } catch {
         stop()
@@ -108,8 +110,9 @@ final class CallAudio: NSObject, FlutterStreamHandler {
       ambience?.stop()
       result(nil)
     case "setSpeaker":
-      speaker = args["on"] as? Bool ?? true
+      speaker = args["on"] as? Bool ?? false
       applyRoute(force: true)
+      emitRoute()
       result(nil)
     case "stop":
       stop()
@@ -132,7 +135,11 @@ final class CallAudio: NSObject, FlutterStreamHandler {
 
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    // VoiceProcessingIO (Apple's echo canceller + noise suppression + AGC) BEFORE the graph is built and the engine
+    // starts: enabling it later leaves the mic without echo cancellation. The output node shares the same unit, so
+    // everything played below is what the canceller subtracts.
     try input.setVoiceProcessingEnabled(true)
+    configureVoiceProcessing(input)
     let player = AVAudioPlayerNode()
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: playFormat)
@@ -152,6 +159,7 @@ final class CallAudio: NSObject, FlutterStreamHandler {
     input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
       self?.send(buffer)
     }
+    tapFormat = inFormat
     engine.prepare()
     try engine.start()
     player.play()
@@ -161,6 +169,33 @@ final class CallAudio: NSObject, FlutterStreamHandler {
     self.ringer = ringer
     applyRoute(force: false)
     observe(session: session, engine: engine)
+    NSLog("[CallAudio] started: voice processing %@, mode %@, route %@", input.isVoiceProcessingEnabled ? "on" : "OFF",
+          session.mode.rawValue, session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))
+    emitRoute()
+  }
+
+  private var tapFormat: AVAudioFormat?
+
+  /// Echo cancellation on, never bypassed, with Apple's voice AGC (lifts a quiet voice on the earpiece too).
+  private func configureVoiceProcessing(_ input: AVAudioInputNode) {
+    input.isVoiceProcessingBypassed = false
+    input.isVoiceProcessingAGCEnabled = true
+  }
+
+  /// True when the call's voice comes out of the phone's own loudspeaker right now.
+  private var onLoudspeaker: Bool {
+    AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
+  }
+
+  /// Tells Dart the real route (the echo gate is stricter on the loudspeaker) and keeps the proximity sensor on only
+  /// while the voice is at the ear (earpiece): the screen goes dark against the cheek, like a phone call.
+  private func emitRoute() {
+    let loud = onLoudspeaker
+    let ear = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInReceiver }
+    DispatchQueue.main.async {
+      UIDevice.current.isProximityMonitoringEnabled = ear && self.engine != nil
+    }
+    emit(["type": "route", "speaker": loud])
   }
 
   private func observe(session: AVAudioSession, engine: AVAudioEngine) {
@@ -180,13 +215,36 @@ final class CallAudio: NSObject, FlutterStreamHandler {
     observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
       NSLog("[CallAudio] engine configuration changed: restarting")
       self?.restart()
-      self?.emit(["type": "route"])
+      self?.emitRoute()
+    })
+    observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] _ in
+      self?.emitRoute()
     })
   }
 
   private func restart() {
     guard let engine = engine, let player = player else { return }
     if !engine.isRunning {
+      let input = engine.inputNode
+      // The voice processing must still be on after the route change / interruption (it is per engine, and only
+      // settable while stopped): re-enable it before the engine starts again.
+      if !input.isVoiceProcessingEnabled {
+        NSLog("[CallAudio] voice processing was off after a restart: enabling it again")
+        try? input.setVoiceProcessingEnabled(true)
+      }
+      configureVoiceProcessing(input)
+      // A new route may bring a new mic format (Bluetooth HFP is 16 kHz): the tap and the converter follow it.
+      let inFormat = input.outputFormat(forBus: 0)
+      if inFormat.sampleRate > 0, inFormat.channelCount > 0, tapFormat.map({ $0 != inFormat }) ?? true,
+         let converter = AVAudioConverter(from: inFormat, to: micFormat) {
+        converter.downmix = true
+        input.removeTap(onBus: 0)
+        self.converter = converter
+        input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buffer, _ in
+          self?.send(buffer)
+        }
+        tapFormat = inFormat
+      }
       engine.prepare()
       try? engine.start()
     }
@@ -311,6 +369,8 @@ final class CallAudio: NSObject, FlutterStreamHandler {
     ringBuffer = nil
     engine.stop()
     try? engine.inputNode.setVoiceProcessingEnabled(false)
+    tapFormat = nil
+    DispatchQueue.main.async { UIDevice.current.isProximityMonitoringEnabled = false }
     self.engine = nil
     player = nil
     converter = nil

@@ -229,6 +229,19 @@ class WalletTransactionItem {
     this.referenceUser,
   });
 
+  /// The monthly «كابتن أيوب» assistant plan is debited as `voice_plan:<…>` (API.md §3 `plan/subscribe`): the row reads
+  /// as the subscription, never as the raw code.
+  static const voicePlanLabel = '📞 اشتراك مساعد كابتن أيوب';
+
+  bool get isVoicePlan => description.trim().startsWith('voice_plan:');
+
+  /// What the wallet row shows as its title.
+  String get displayTitle {
+    if (isVoicePlan) return voicePlanLabel;
+    final t = description.isNotEmpty ? description : type;
+    return t.isEmpty ? 'عملية مالية' : t;
+  }
+
   factory WalletTransactionItem.fromJson(Map<String, dynamic> json) {
     return WalletTransactionItem(
       id: _toInt(json['id']),

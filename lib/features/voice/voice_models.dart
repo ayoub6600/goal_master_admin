@@ -119,10 +119,14 @@ String voiceMoney(double v) {
   return s.contains('.') ? s.replaceFirst(RegExp(r'\.?0+$'), '') : s;
 }
 
-/// The cost line during a call (managers are not charged per minute: empty unless a price is sent).
-String voiceCostLine(int freeSeconds, double pricePerMinute) {
+/// «الدقيقة بـ 0.25 د.ل».
+String voicePriceLine(double pricePerMinute) => 'الدقيقة بـ ${voiceMoney(pricePerMinute)} د.ل';
+
+/// The cost line during a call (managers are not charged per minute: empty unless a price is sent). Same wording as
+/// the customer app: «باقي لك اليوم 45 ث مجانًا، بعدها الدقيقة بـ 0.25 د.ل».
+String voiceCostLine(int freeSecondsLeft, double pricePerMinute) {
   if (pricePerMinute <= 0) return '';
-  final price = '${voiceMoney(pricePerMinute)} د.ل/دقيقة';
-  if (freeSeconds <= 0) return price;
-  return freeSeconds == 60 ? 'الدقيقة الأولى مجانًا، بعدها $price' : 'أول $freeSeconds ثانية مجانًا، بعدها $price';
+  final price = voicePriceLine(pricePerMinute);
+  if (freeSecondsLeft <= 0) return price;
+  return 'باقي لك اليوم $freeSecondsLeft ث مجانًا، بعدها $price';
 }

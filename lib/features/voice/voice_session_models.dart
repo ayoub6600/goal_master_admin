@@ -36,7 +36,8 @@ Map<String, dynamic> voiceData(Object? response) {
   return m['data'] is Map ? voiceMap(m['data']) : m;
 }
 
-/// `{session_id, call:{token, ws_url, setup, max_seconds}, greeting, free_seconds, price_per_minute}`.
+/// `{session_id, call:{token, ws_url, setup, max_seconds}, greeting, free_seconds, price_per_minute}` (also the
+/// `/reconnect` answer, with `resumed` and a greeting only when the context is fresh).
 class VoiceCallStart {
   final String sessionId;
   final String token;
@@ -47,8 +48,12 @@ class VoiceCallStart {
   final Map<String, dynamic> setup;
   final int maxSeconds;
   final String? greeting;
+  /// The free seconds LEFT TODAY (Round 2: once a day, not per call); max_seconds already accounts for them.
   final int freeSeconds;
   final double pricePerMinute;
+
+  /// `/reconnect` only: Google resumed the same conversation (false = a fresh context, told to pick up by [greeting]).
+  final bool resumed;
 
   const VoiceCallStart({
     required this.sessionId,
@@ -60,6 +65,7 @@ class VoiceCallStart {
     this.greeting,
     this.freeSeconds = 0,
     this.pricePerMinute = 0,
+    this.resumed = false,
   });
 
   /// Null when the answer has no usable session/socket (the call can't go on).
@@ -77,8 +83,9 @@ class VoiceCallStart {
       setup: voiceMap(call['setup']),
       maxSeconds: voiceInt(call['max_seconds'] ?? j['max_seconds'], 300).clamp(10, 3600),
       greeting: voiceStr(j['greeting']),
-      freeSeconds: voiceInt(j['free_seconds']),
+      freeSeconds: voiceInt(j['free_seconds_left_today'] ?? j['free_seconds']),
       pricePerMinute: voiceDouble(j['price_per_minute']),
+      resumed: voiceBool(j['resumed']),
     );
   }
 

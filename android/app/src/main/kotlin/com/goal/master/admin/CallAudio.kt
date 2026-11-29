@@ -17,6 +17,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -33,6 +34,10 @@ import kotlin.concurrent.thread
  * PCM16 on the same audio session, in MODE_IN_COMMUNICATION, so the echo canceller removes his voice from the mic and
  * the player can interrupt by speaking. A microphone foreground service (CallService) keeps the call running with an
  * ongoing notification while the app is in the background. Nothing is recorded or stored.
+ *
+ * Round 2: the call starts on the EARPIECE (on the loudspeaker the mic took Captain Ayoub's own voice for the
+ * player's), with a PROXIMITY_SCREEN_OFF_WAKE_LOCK so the screen goes dark at the ear; the loudspeaker is one tap away.
+ * Every route change is reported to Dart ({type: route, speaker}) for the echo gate.
  */
 object CallAudio : EventChannel.StreamHandler {
     private const val MIC_RATE = 16000
@@ -61,7 +66,8 @@ object CallAudio : EventChannel.StreamHandler {
     private var focusRequest: AudioFocusRequest? = null
     private val epoch = AtomicInteger(0)
     @Volatile private var running = false
-    private var speaker = true
+    private var speaker = false
+    private var proximity: PowerManager.WakeLock? = null
     private var previousMode = AudioManager.MODE_NORMAL
 
     fun register(messenger: BinaryMessenger, context: Context) {
@@ -72,7 +78,7 @@ object CallAudio : EventChannel.StreamHandler {
                 when (call.method) {
                     "start" -> {
                         start(
-                            call.argument<Boolean>("speaker") ?: true,
+                            call.argument<Boolean>("speaker") ?: false,
                             call.argument<String>("title") ?: "",
                             call.argument<String>("text") ?: "",
                         )
@@ -105,7 +111,7 @@ object CallAudio : EventChannel.StreamHandler {
                         result.success(null)
                     }
                     "setSpeaker" -> {
-                        speaker = call.argument<Boolean>("on") ?: true
+                        speaker = call.argument<Boolean>("on") ?: false
                         applyRoute(force = true)
                         result.success(null)
                     }
@@ -195,9 +201,9 @@ object CallAudio : EventChannel.StreamHandler {
             .build()
         track = out
         out.play()
-        applyRoute(force = false)
 
         running = true
+        applyRoute(force = false)
         rec.startRecording()
         captureThread = thread(name = "goal-call-mic") {
             val buf = ByteArray(FRAME_BYTES)
@@ -297,9 +303,38 @@ object CallAudio : EventChannel.StreamHandler {
                 external ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
             }
             if (target != null) am.setCommunicationDevice(target)
+            val loud = (target ?: am.communicationDevice)?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            val ear = (target ?: am.communicationDevice)?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+            routed(loud, ear)
         } else {
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = speaker
+            @Suppress("DEPRECATION")
+            val wired = am.isWiredHeadsetOn || am.isBluetoothScoOn
+            routed(speaker, !speaker && !wired)
+        }
+    }
+
+    /** The real route to Dart (the echo gate is stricter on the loudspeaker); the screen turns off at the ear only. */
+    private fun routed(loudspeaker: Boolean, earpiece: Boolean) {
+        setProximity(earpiece && running)
+        main.post { sink?.success(mapOf("type" to "route", "speaker" to loudspeaker)) }
+    }
+
+    private fun setProximity(on: Boolean) {
+        try {
+            if (on) {
+                if (proximity == null) {
+                    val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                        proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "goalmaster:call-proximity")
+                    }
+                }
+                proximity?.let { if (!it.isHeld) it.acquire(60 * 60 * 1000L) }
+            } else {
+                proximity?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -343,6 +378,7 @@ object CallAudio : EventChannel.StreamHandler {
     private fun stop() {
         val wasRunning = running || record != null || track != null
         running = false
+        setProximity(false)
         ambience = null
         ring = null
         epoch.incrementAndGet()

@@ -224,14 +224,16 @@ class MyApp extends StatelessWidget {
 
   static final ValueNotifier<bool> hasInternet = ValueNotifier(true);
 
+  /// Online when at least one link is something other than `none`.
+  static bool isOnline(List<ConnectivityResult> results) =>
+      results.any((r) => r != ConnectivityResult.none);
+
   // مراقبة الاتصال بالإنترنت
   static void startConnectivityListener() {
-    Connectivity().onConnectivityChanged.listen((result) async {
-      if (result == ConnectivityResult.none) {
-        hasInternet.value = false;
-      } else {
-        hasInternet.value = true;
-      }
+    // connectivity_plus 6 reports a LIST of links; comparing the list with
+    // `none` was never true, so the no-internet page never showed.
+    Connectivity().onConnectivityChanged.listen((results) async {
+      hasInternet.value = isOnline(results);
     });
   }
 
@@ -274,8 +276,8 @@ class MyApp extends StatelessWidget {
               if (!hasInternet) {
                 return NoInternetPage(
                   onRetry: () async {
-                    final result = await Connectivity().checkConnectivity();
-                    if (result != ConnectivityResult.none) {
+                    final results = await Connectivity().checkConnectivity();
+                    if (MyApp.isOnline(results)) {
                       MyApp.hasInternet.value = true;
                     }
                   },
@@ -327,7 +329,16 @@ class MyApp extends StatelessWidget {
                           payload: RoutesKeys.kNotification,
                         );
                       },
-                    ),
+                    )
+                      // Started here, once per cubit — NOT from the
+                      // ScreenUtilInit builder below, which re-runs on every
+                      // rotation and used to open another socket, polling
+                      // timer and FCM listener each time.
+                      ..startSocket()
+                      ..listenForForegroundFcm(),
+                    // Eager, so the socket starts at launch as it did when
+                    // the builder below forced the cubit into existence.
+                    lazy: false,
                   ),
                   BlocProvider(
                     create: (_) => AddCustomerCubit(getIt<BookingRepo>()),
@@ -351,14 +362,10 @@ class MyApp extends StatelessWidget {
                 ],
                 child: ScreenUtilInit(
                   designSize: const Size(390, 844),
+                  // Re-runs on every MediaQuery size change (rotation): no
+                  // side effects and nothing created per call in here.
                   builder: (_, __) => Builder(
                     builder: (context) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        context.read<NotificationCubit>().startSocket();
-                        context
-                            .read<NotificationCubit>()
-                            .listenForForegroundFcm();
-                      });
                       return OKToast(
                         child: AppUpdateGate(
                           appKey: 'manager',
@@ -379,7 +386,9 @@ class MyApp extends StatelessWidget {
                               GlobalWidgetsLocalizations.delegate,
                               GlobalCupertinoLocalizations.delegate,
                             ],
-                            routerConfig: AppRouter.createRouter(initialRoute),
+                            // The SAME router on every rebuild: a new one would restart
+                            // at the launch-time route (login) on rotation.
+                            routerConfig: AppRouter.routerFor(initialRoute),
                           ),
                         ),
                       );

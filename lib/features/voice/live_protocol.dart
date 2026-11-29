@@ -29,6 +29,9 @@ class LiveServerEvent {
   final List<Uint8List> audio = [];
   final List<LiveToolCall> toolCalls = [];
   final List<String> cancelledToolIds = [];
+
+  /// `sessionResumptionUpdate.newHandle`, only when Google marked it `resumable` (the handle to reconnect with).
+  String? resumeHandle;
   Map<String, dynamic>? usage;
   String? error;
 }
@@ -91,6 +94,10 @@ LiveServerEvent? parseLiveFrame(dynamic frame) {
   if (cancel is Map && cancel['ids'] is List) e.cancelledToolIds.addAll((cancel['ids'] as List).map((x) => '$x'));
   if (m['usageMetadata'] is Map) e.usage = Map<String, dynamic>.from(m['usageMetadata']);
   if (m.containsKey('goAway')) e.goAway = true;
+  final resume = m['sessionResumptionUpdate'];
+  if (resume is Map && resume['resumable'] == true && resume['newHandle'] is String && (resume['newHandle'] as String).isNotEmpty) {
+    e.resumeHandle = resume['newHandle'] as String;
+  }
   if (m['error'] is Map) e.error = '${m['error']['message'] ?? m['error']['status'] ?? 'error'}';
   return e;
 }
@@ -201,11 +208,15 @@ class PlaybackClock {
   DateTime? _until;
   // Audible runs still queued or playing, oldest first (padding between them is not audible). Pruned as they end.
   final List<(DateTime, DateTime)> _audible = [];
+  // Every chunk with its loudness (start, end, RMS), for the echo gate's expected echo and the avatar's ring.
+  final List<(DateTime, DateTime, double)> _levels = [];
 
   /// Adds [byteLength] bytes of 24 kHz PCM16 queued at [now]; [level] = the chunk's RMS (see [pcm16Rms]), 1 if unknown.
   void add(int byteLength, DateTime now, {double level = 1}) {
     final start = (_until == null || _until!.isBefore(now)) ? now : _until!;
     _until = start.add(Duration(microseconds: (pcm16Seconds(byteLength, kSpeakerSampleRate) * 1e6).round()));
+    _levels.removeWhere((r) => r.$2.isBefore(now.subtract(const Duration(seconds: 2))));
+    _levels.add((start, _until!, level));
     if (level < audibleLevel) return;
     _audible.removeWhere((r) => r.$2.isBefore(now.subtract(const Duration(seconds: 1))));
     if (_audible.isNotEmpty && !_audible.last.$2.isBefore(start)) {
@@ -219,6 +230,19 @@ class PlaybackClock {
   void clear() {
     _until = null;
     _audible.clear();
+    _levels.clear();
+  }
+
+  /// The loudest agent chunk heard in the last [window] up to [now] (0 when he is quiet): the echo the mic may be
+  /// picking up right now comes from what played a moment ago (speaker + room latency).
+  double levelAt(DateTime now, {Duration window = const Duration(milliseconds: 250)}) {
+    final from = now.subtract(window);
+    var top = 0.0;
+    for (final r in _levels) {
+      if (r.$1.isAfter(now) || r.$2.isBefore(from)) continue;
+      if (r.$3 > top) top = r.$3;
+    }
+    return top;
   }
 
   /// True while audio is still playing at [now] (+ a short tail for the speaker's own latency).
@@ -228,6 +252,9 @@ class PlaybackClock {
   /// queued silent padding and the time before an audible chunk starts do not count.
   bool isAudible(DateTime now, {Duration tail = const Duration(milliseconds: 150)}) =>
       _audible.any((r) => !now.isBefore(r.$1) && now.isBefore(r.$2.add(tail)));
+
+  /// When the queued audio ends (null when nothing was queued since the last [clear]).
+  DateTime? get until => _until;
 
   /// How much queued audio is still to play at [now] (zero when nothing is queued).
   Duration remaining(DateTime now) => _until == null || !_until!.isAfter(now) ? Duration.zero : _until!.difference(now);
@@ -442,6 +469,11 @@ class SilenceWatch {
   /// not finished its first turn yet); [blocked] = handoff, ending, a goodbye already under way: nothing is sent then.
   SilenceAction check(DateTime now, {required bool agentBusy, required bool blocked}) {
     if (_stage == 2) {
+      // The safety net waits too while he talks or a tool is still running: the phone never hangs up on a pending tool.
+      if (agentBusy || blocked) {
+        _nudge2At = now;
+        return SilenceAction.none;
+      }
       if (now.difference(_nudge2At!) >= giveUp) {
         _stage = 3;
         return SilenceAction.hangUp;
@@ -499,6 +531,15 @@ Uint8List _tone(List<double> freqs, double seconds, {double peak = 0.3, double f
 
 /// The ringback the caller hears while the line connects: 425 Hz (the Libyan/European ringback), [RingPlan.tone] long.
 Uint8List ringbackTone() => _tone(const [425], RingPlan.tone.inMilliseconds / 1000, peak: 0.28, fade: 0.02);
+
+/// While the line reconnects: a soft, low double pulse every 2 s (calmer than the ringback), looped natively.
+Uint8List reconnectLoop() {
+  final pulse = _tone(const [440], 0.18, peak: 0.12, fade: 0.03), gap = Uint8List(kSpeakerSampleRate * 2 * 12 ~/ 100);
+  final out = Uint8List(kSpeakerSampleRate * 2 * 2);
+  final burst = [...pulse, ...gap, ...pulse];
+  out.setRange(0, burst.length - burst.length % 2, burst);
+  return out;
+}
 
 /// The short «pick-up» blip when Captain Ayoub answers (two quick rising notes, ~0.18 s).
 Uint8List pickupClick() {

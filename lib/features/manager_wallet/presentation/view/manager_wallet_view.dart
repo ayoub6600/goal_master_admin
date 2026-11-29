@@ -482,7 +482,7 @@ class _WalletTransactionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final amountColor = item.isCredit ? const Color(0xff2E7D32) : Colors.red;
-    final title = item.description.isNotEmpty ? item.description : item.type;
+    final title = item.displayTitle;
 
     return Container(
       margin: EdgeInsets.only(bottom: 12.h),
@@ -514,7 +514,7 @@ class _WalletTransactionTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title.isEmpty ? 'عملية مالية' : title,
+                  title,
                   style: AppTextStyles.font14Bold,
                 ),
                 if (item.referenceUser != null) ...[

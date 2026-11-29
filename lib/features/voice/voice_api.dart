@@ -16,6 +16,7 @@ class VoicePaths {
   static const sessions = '$prefix/sessions';
   static String started(String id) => '$sessions/$id/started';
   static String tool(String id) => '$sessions/$id/tool';
+  static String reconnect(String id) => '$sessions/$id/reconnect';
   static String end(String id) => '$sessions/$id/end';
   static const incoming = '$prefix/calls/incoming';
   static String answer(String id) => '$prefix/calls/$id/answer';
@@ -102,6 +103,12 @@ class VoiceApi implements VoiceCallBackend {
   @override
   Future<VoiceResult<VoiceCallStart>> answer(String callId) =>
       _run(() => _api.post(VoicePaths.answer(callId), isFormData: false, data: <String, dynamic>{}), VoiceCallStart.fromJson);
+
+  @override
+  Future<VoiceResult<VoiceCallStart>> reconnect(String sessionId, {String? handle}) => _run(
+        () => _api.post(VoicePaths.reconnect(sessionId), isFormData: false, data: {if (handle != null) 'handle': handle}),
+        VoiceCallStart.fromJson,
+      );
 
   @override
   Future<void> started(String sessionId) async {

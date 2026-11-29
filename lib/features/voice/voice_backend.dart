@@ -37,6 +37,10 @@ abstract class VoiceCallBackend {
   /// `POST calls/{id}/answer` → the same shape as [start].
   Future<VoiceResult<VoiceCallStart>> answer(String callId);
 
+  /// `POST sessions/{id}/reconnect {handle?}` after the socket dropped or Google sent goAway (API.md «Round 2»): a new
+  /// token + setup (with `sessionResumption.handle` inside) for the same session. 410 call_over / 429 = give up.
+  Future<VoiceResult<VoiceCallStart>> reconnect(String sessionId, {String? handle});
+
   /// `POST sessions/{id}/started` after setupComplete (the server's clock for billing starts here).
   Future<void> started(String sessionId);
 
